@@ -3,7 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>車庫門五金庫存與案名彙整系統 (單機版)</title>
+    <title>車庫門五金雲端庫存系統</title>
+    
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
     <style>
         :root {
             --primary: #2563eb;
@@ -25,8 +30,25 @@
             padding: 12px;
             padding-bottom: 90px;
         }
-        h1 { font-size: 1.2rem; margin: 4px 0 12px 0; text-align: center; color: #1e293b; }
+        h1 { font-size: 1.2rem; margin: 4px 0 6px 0; text-align: center; color: #1e293b; }
         
+        .sync-status {
+            text-align: center;
+            font-size: 0.75rem;
+            margin-bottom: 12px;
+            color: #64748b;
+        }
+        .status-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #94a3b8;
+            margin-right: 4px;
+        }
+        .status-online { background: var(--success); }
+        .status-offline { background: var(--danger); }
+
         .mode-switch {
             display: flex;
             background: #e2e8f0;
@@ -90,6 +112,15 @@
             color: var(--text);
         }
         input:focus, select:focus { border-color: var(--primary); }
+
+        /* 領料基本資料前置區塊醒目樣式 */
+        .setup-header-box {
+            background: #eff6ff;
+            border: 2px solid #bfdbfe;
+            border-radius: 10px;
+            padding: 12px;
+            margin-bottom: 14px;
+        }
 
         .calc-helper {
             background: #f1f5f9;
@@ -286,12 +317,7 @@
             cursor: pointer;
         }
 
-        /* 案名搜尋與統計彙整卡片 */
-        .search-wrapper {
-            display: flex;
-            gap: 6px;
-            margin-bottom: 10px;
-        }
+        .search-wrapper { display: flex; gap: 6px; margin-bottom: 10px; }
         .summary-modal {
             background: #eff6ff;
             border: 1px solid #bfdbfe;
@@ -302,11 +328,34 @@
         }
         .summary-title { font-size: 0.9rem; font-weight: bold; color: var(--primary); margin-bottom: 6px; }
         .summary-list { font-size: 0.82rem; color: #1e293b; line-height: 1.5; }
+
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0, 0, 0, 0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            padding: 16px;
+        }
+        .modal-content {
+            background: #fff;
+            border-radius: 12px;
+            width: 100%;
+            max-width: 420px;
+            padding: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
     </style>
 </head>
 <body>
 
-    <h1>🔧 車庫門五金庫存與配料系統</h1>
+    <h1>🔧 車庫門五金庫存系統</h1>
+    <div class="sync-status">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">連線中...</span>
+    </div>
 
     <div class="mode-switch">
         <button id="btnModeOut" class="mode-btn active-out" onclick="switchMode('out')">📦 領料出庫</button>
@@ -321,21 +370,27 @@
 
     <!-- 區塊 A：領料出庫登記區 -->
     <div class="card" id="outSection">
-        <div class="card-title">📝 整單領料與配料試算</div>
+        <div class="card-title">📝 領料登記與配料試算</div>
 
-        <div class="form-group">
-            <label>領取日期</label>
-            <input type="date" id="takeDate">
-        </div>
+        <!-- 必填：日期、人員、用途 -->
+        <div class="setup-header-box">
+            <div style="font-size: 0.88rem; font-weight: bold; color: #1e40af; margin-bottom: 8px;">📌 請先完整填寫本次領料資訊（必填）：</div>
+            
+            <div class="calc-grid-2" style="margin-bottom: 8px;">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>領取日期 <span style="color:var(--danger)">*</span></label>
+                    <input type="date" id="takeDate">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>領料人員姓名 <span style="color:var(--danger)">*</span></label>
+                    <input type="text" id="takeUser" placeholder="例如：阿傑">
+                </div>
+            </div>
 
-        <div class="form-group">
-            <label>領料人員姓名</label>
-            <input type="text" id="takeUser" placeholder="請輸入姓名（例如：阿傑）">
-        </div>
-
-        <div class="form-group">
-            <label>用途 / 案名備註</label>
-            <input type="text" id="takePurpose" placeholder="例如：安南區張公館 / 新裝">
+            <div class="form-group" style="margin-bottom:0;">
+                <label>用途 / 案名備註 <span style="color:var(--danger)">*</span></label>
+                <input type="text" id="takePurpose" placeholder="例如：安南區張公館 / 新裝">
+            </div>
         </div>
 
         <!-- 現場規格分析計算 -->
@@ -353,14 +408,14 @@
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
                     <label>門板片數 (N)</label>
-                    <input type="number" id="doorPanels" value="5" min="2" oninput="onPanelsChange()">
+                    <input type="number" id="doorPanels" value="5" min="2" inputmode="numeric" oninput="onPanelsChange()">
                 </div>
             </div>
 
             <div class="calc-grid-2">
                 <div class="form-group" style="margin-bottom:0;">
                     <label>門片開口高 (mm)</label>
-                    <input type="number" id="doorHeightMm" value="2700" placeholder="例如: 2500" oninput="onHeightMmChange()">
+                    <input type="number" id="doorHeightMm" value="2700" placeholder="例如: 2500" inputmode="numeric" oninput="onHeightMmChange()">
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
                     <label>換算鋼索高度 (呎)</label>
@@ -378,11 +433,11 @@
             <div class="calc-grid-2">
                 <div class="form-group" style="margin-bottom:0;">
                     <label>門片總寬度 (mm)</label>
-                    <input type="number" id="doorWidthMm" value="5000" placeholder="例如: 5000" oninput="renderCart()">
+                    <input type="number" id="doorWidthMm" value="5000" placeholder="例如: 5000" inputmode="numeric" oninput="renderCart()">
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
                     <label>彈簧條數</label>
-                    <input type="number" id="springCount" value="4" min="1" oninput="renderCart()">
+                    <input type="number" id="springCount" value="4" min="1" inputmode="numeric" oninput="renderCart()">
                 </div>
             </div>
 
@@ -406,7 +461,7 @@
         <button class="btn-submit" onclick="submitBatchTake()">確認整單領料（扣除庫存）</button>
     </div>
 
-    <!-- 區塊 B：整批進料入庫區 -->
+    <!-- 區塊 B：整批進料與管理後台區 -->
     <div class="card" id="inSection" style="display: none;">
         <div class="card-title">
             <span>📥 整批進料補貨登記</span>
@@ -428,7 +483,11 @@
             <input type="text" id="inNote" placeholder="例如：新進叫料 / 廠商送達">
         </div>
 
-        <label style="margin-top: 6px;">各五金進貨數量（直接在項目填寫進貨量）：</label>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; margin-bottom: 6px;">
+            <label style="margin: 0;">各五金進貨數量：</label>
+            <button class="btn-outline" style="background: var(--primary); color: #fff; border: none; font-weight: bold; padding: 6px 10px;" onclick="openAddItemModal()">➕ 新增五金品項</button>
+        </div>
+        
         <div id="stockInListContainer"></div>
 
         <button class="btn-submit btn-in-submit" onclick="submitBatchStockIn()">確認整批進料（一次增加庫存）</button>
@@ -437,7 +496,7 @@
     <!-- 即時庫存總覽 -->
     <div class="card">
         <div class="card-title">
-            <span>📦 即時庫存總覽</span>
+            <span>📦 即時庫存總覽 (雲端連線)</span>
             <button class="btn-outline" onclick="exportStockCSV()">匯出 CSV</button>
         </div>
         <div id="inventoryContainer"></div>
@@ -456,7 +515,10 @@
         </div>
 
         <div id="projectSummaryBox" class="summary-modal">
-            <div class="summary-title" id="summaryTitle">📊 案名用料彙整統計</div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <div class="summary-title" id="summaryTitle" style="margin:0;">📊 案名用料彙整統計</div>
+                <button class="btn-outline" style="font-size: 0.75rem; padding: 2px 6px;" onclick="copySummaryToClipboard()">📋 複製用料明細</button>
+            </div>
             <div class="summary-list" id="summaryContent"></div>
         </div>
 
@@ -475,9 +537,61 @@
         </div>
     </div>
 
+    <!-- 新增自訂物品彈出視窗 (Modal) -->
+    <div id="addItemModal" class="modal-overlay" style="display: none;">
+        <div class="modal-content">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <span style="font-weight: bold; font-size: 1rem; color: #1e293b;">➕ 新增自訂五金品項</span>
+                <button style="background: transparent; border: none; font-size: 1.2rem; cursor: pointer; color: #94a3b8;" onclick="closeAddItemModal()">✕</button>
+            </div>
+            
+            <div class="form-group">
+                <label>所屬分類名稱</label>
+                <input type="text" id="newCatName" placeholder="例如：9. 特殊配件 / 1. 鋼索">
+            </div>
+            <div class="form-group">
+                <label>五金名稱</label>
+                <input type="text" id="newItemName" placeholder="例如：304強化加厚鉸鏈">
+            </div>
+            <div class="form-group">
+                <label>規格 / 孔距備註 (選填)</label>
+                <input type="text" id="newItemNote" placeholder="例如：厚度3.0mm / 孔距120">
+            </div>
+            <div class="calc-grid-2">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>初始庫存量</label>
+                    <input type="number" id="newItemQty" value="20" min="0" inputmode="numeric">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>警示水位值</label>
+                    <input type="number" id="newItemSafe" value="10" min="0" inputmode="numeric">
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px;">
+                <button class="btn-outline" style="height: 42px; border-color: #cbd5e1; color: #475569;" onclick="closeAddItemModal()">取消</button>
+                <button class="btn-submit" style="height: 42px; margin: 0; font-size: 0.95rem;" onclick="addNewHardwareItem()">確認新增</button>
+            </div>
+        </div>
+    </div>
+
     <script>
-        const STORAGE_ITEMS_KEY = 'DOOR_HARDWARE_LOCAL_ITEMS_V9';
-        const STORAGE_LOGS_KEY = 'DOOR_HARDWARE_LOCAL_LOGS_V9';
+        const firebaseConfig = {
+            apiKey: "AIzaSyDGl93s6TM9CaUAAd2yiFwaUnGlCyMxXbw",
+            authDomain: "inventory-b4e2a.firebaseapp.com",
+            databaseURL: "https://inventory-b4e2a-default-rtdb.firebaseio.com",
+            projectId: "inventory-b4e2a",
+            storageBucket: "inventory-b4e2a.firebasestorage.app",
+            messagingSenderId: "943210815559",
+            appId: "1:943210815559:web:4e7498558ded6648175162",
+            measurementId: "G-KWRFPJ7CHJ"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        const itemsRef = db.ref('hardware_items');
+        const logsRef = db.ref('hardware_logs');
+
         const CLEAR_LOG_PWD = '6666';
         const STOCK_IN_PWD = '8888';
 
@@ -506,8 +620,8 @@
             { id: 803, cat: '8. 滑輪座', name: '滑輪座 (正方座)', note: '', qty: 120, safe: 100 }
         ];
 
-        let items = JSON.parse(localStorage.getItem(STORAGE_ITEMS_KEY)) || defaultHardware;
-        let logs = JSON.parse(localStorage.getItem(STORAGE_LOGS_KEY)) || [];
+        let items = defaultHardware;
+        let logs = [];
         let cart = [];
         let inQtys = {};
         let currentMode = 'out';
@@ -522,10 +636,78 @@
             document.getElementById('inUser').value = cachedUser;
         }
 
-        function saveData() {
-            localStorage.setItem(STORAGE_ITEMS_KEY, JSON.stringify(items));
-            localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(logs));
+        db.ref('.info/connected').on('value', snap => {
+            const dot = document.getElementById('statusDot');
+            const text = document.getElementById('statusText');
+            if (snap.val() === true) {
+                dot.className = 'status-dot status-online';
+                text.textContent = '雲端已連線 (即時同步中)';
+            } else {
+                dot.className = 'status-dot status-offline';
+                text.textContent = '離線中 / 嘗試連線...';
+            }
+        });
+
+        itemsRef.on('value', snap => {
+            const data = snap.val();
+            if (data) {
+                items = Array.isArray(data) ? data : Object.values(data);
+            } else {
+                itemsRef.set(defaultHardware);
+                items = defaultHardware;
+            }
             render();
+        });
+
+        logsRef.on('value', snap => {
+            const data = snap.val();
+            if (data) {
+                logs = Array.isArray(data) ? data : Object.values(data);
+                logs.sort((a, b) => b.id - a.id);
+            } else {
+                logs = [];
+            }
+            renderLogs();
+        });
+
+        function saveToCloud() {
+            itemsRef.set(items);
+            logsRef.set(logs.slice(0, 100));
+        }
+
+        function openAddItemModal() { document.getElementById('addItemModal').style.display = 'flex'; }
+        function closeAddItemModal() { document.getElementById('addItemModal').style.display = 'none'; }
+
+        function addNewHardwareItem() {
+            const cat = document.getElementById('newCatName').value.trim() || '9. 其他自訂配件';
+            const name = document.getElementById('newItemName').value.trim();
+            const note = document.getElementById('newItemNote').value.trim();
+            const qty = Number(document.getElementById('newItemQty').value) || 0;
+            const safe = Number(document.getElementById('newItemSafe').value) || 10;
+
+            if (!name) { alert('請輸入五金名稱！'); return; }
+
+            const newItem = { id: Date.now(), cat, name, note, qty, safe };
+            items.push(newItem);
+            saveToCloud();
+
+            document.getElementById('newItemName').value = '';
+            document.getElementById('newItemNote').value = '';
+            document.getElementById('newItemQty').value = '20';
+            document.getElementById('newItemSafe').value = '10';
+
+            closeAddItemModal();
+            alert(`🎉 成功新增品項【${name}】！`);
+        }
+
+        function deleteHardwareItem(id) {
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            if (confirm(`確定要自雲端刪除【${item.name}】嗎？此動作無法復原！`)) {
+                items = items.filter(i => i.id !== id);
+                saveToCloud();
+                alert(`已刪除【${item.name}】！`);
+            }
         }
 
         function requestInMode() {
@@ -730,7 +912,7 @@
                         </div>
                         <div class="cart-stepper">
                             <button class="cart-btn-step" onclick="updateCartQty(${index}, -1)">−</button>
-                            <input type="number" class="cart-input-qty" value="${cItem.qty}" min="1" onchange="setCartInputQty(${index}, this.value)">
+                            <input type="number" class="cart-input-qty" value="${cItem.qty}" min="1" inputmode="numeric" onchange="setCartInputQty(${index}, this.value)">
                             <button class="cart-btn-step" onclick="updateCartQty(${index}, 1)">＋</button>
                         </div>
                         <button class="cart-del-btn" onclick="removeCartItem(${index})">✕</button>
@@ -755,13 +937,30 @@
         function removeCartItem(index) { cart.splice(index, 1); renderCart(); }
 
         function submitBatchTake() {
-            if (cart.length === 0) { alert('待領料清單是空的！'); return; }
-
             const date = document.getElementById('takeDate').value;
-            const user = document.getElementById('takeUser').value.trim() || '現場人員';
-            const purpose = document.getElementById('takePurpose').value.trim() || '現場裝配';
+            const user = document.getElementById('takeUser').value.trim();
+            const purpose = document.getElementById('takePurpose').value.trim();
 
-            if (!date) { alert('請選擇領取日期'); return; }
+            // 嚴格檢核必填欄位，沒填直接擋下
+            if (!date) {
+                alert('❌ 請選擇【領取日期】！');
+                document.getElementById('takeDate').focus();
+                return;
+            }
+            if (!user) {
+                alert('❌ 請填寫【領料人員姓名】！');
+                document.getElementById('takeUser').focus();
+                return;
+            }
+            if (!purpose) {
+                alert('❌ 請填寫【用途 / 案名備註】（例如：安南區張公館）！');
+                document.getElementById('takePurpose').focus();
+                return;
+            }
+            if (cart.length === 0) {
+                alert('❌ 待領料清單是空的！請先加入零件。');
+                return;
+            }
 
             localStorage.setItem('LAST_STOCK_USER', user);
 
@@ -797,8 +996,8 @@
 
             cart = [];
             document.getElementById('takePurpose').value = '';
-            saveData();
-            alert(`🎉 整單領料成功！領料人：${user}，已扣除庫存。`);
+            saveToCloud();
+            alert(`🎉 領料成功！領料人：${user}，案名：${purpose}，已扣除雲端庫存。`);
         }
 
         function renderStockInList() {
@@ -828,7 +1027,7 @@
                         <button class="btn-quick-add" onclick="quickAddInQty(${item.id}, 20)">+20</button>
                         <div class="cart-stepper">
                             <button class="cart-btn-step" onclick="changeInQty(${item.id}, -1)">−</button>
-                            <input type="number" class="cart-input-qty" id="in_input_${item.id}" value="${currentVal}" min="0" onchange="setInQty(${item.id}, this.value)">
+                            <input type="number" class="cart-input-qty" id="in_input_${item.id}" value="${currentVal}" min="0" inputmode="numeric" onchange="setInQty(${item.id}, this.value)">
                             <button class="cart-btn-step" onclick="changeInQty(${item.id}, 1)">＋</button>
                         </div>
                     </div>
@@ -895,8 +1094,8 @@
 
             inQtys = {};
             document.getElementById('inNote').value = '';
-            saveData();
-            alert(`🎉 整批進料成功！經手人：${user}，已增加 ${updatedCount} 項庫存。`);
+            saveToCloud();
+            alert(`🎉 整批進料成功！經手人：${user}，已增加 ${updatedCount} 項雲端庫存。`);
             switchMode('out');
         }
 
@@ -935,6 +1134,7 @@
                 const actionButtons = (currentMode === 'in') ? `
                     <button class="btn-action-small" onclick="editStockQty(${item.id})">改庫存</button>
                     <button class="btn-action-small" style="color:var(--warning); border-color:#fde68a;" onclick="editStockSafe(${item.id})">改警示</button>
+                    <button class="btn-action-small" style="color:var(--danger); border-color:#fca5a5;" onclick="deleteHardwareItem(${item.id})">刪除</button>
                 ` : '';
 
                 row.innerHTML = `
@@ -962,7 +1162,7 @@
                 const num = Number(val);
                 if (!isNaN(num) && num >= 0) {
                     item.safe = num;
-                    saveData();
+                    saveToCloud();
                 } else alert('請輸入有效數字');
             }
         }
@@ -976,7 +1176,7 @@
                 const num = Number(val);
                 if (!isNaN(num) && num >= 0) {
                     item.qty = num;
-                    saveData();
+                    saveToCloud();
                 } else alert('請輸入有效數字');
             }
         }
@@ -1002,7 +1202,7 @@
                 return;
             }
 
-            filtered.slice(0, 50).forEach(log => {
+            filtered.slice(0, 30).forEach(log => {
                 const isOut = log.type !== 'in';
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
@@ -1017,6 +1217,8 @@
                 tbody.appendChild(tr);
             });
         }
+
+        let lastCalculatedSummaryText = '';
 
         function calculateProjectSummary() {
             const keyword = (document.getElementById('searchKeyword').value || '').trim();
@@ -1055,15 +1257,27 @@
                 });
             });
 
-            titleEl.innerHTML = `📊 【${keyword}】歷次領料加總彙整 (共 ${matchedLogs.length} 筆領料單)`;
+            titleEl.innerHTML = `📊 【${keyword}】歷次領料加總彙整`;
             let listHtml = '<ul style="margin:6px 0; padding-left:20px;">';
+            let textOutput = `【${keyword}】用料統計：\n`;
             for (let [name, qty] of Object.entries(totalMap)) {
                 listHtml += `<li><strong>${name}</strong>：共領用 <strong>${qty}</strong></li>`;
+                textOutput += `• ${name}：${qty}\n`;
             }
             listHtml += '</ul>';
 
+            lastCalculatedSummaryText = textOutput;
             contentEl.innerHTML = listHtml;
             summaryBox.style.display = 'block';
+        }
+
+        function copySummaryToClipboard() {
+            if (!lastCalculatedSummaryText) return;
+            navigator.clipboard.writeText(lastCalculatedSummaryText).then(() => {
+                alert('📋 已成功將用料統計複製到剪貼簿，可直接貼上至 LINE！');
+            }).catch(err => {
+                alert('複製失敗，請手動複製');
+            });
         }
 
         function clearLogsWithPassword() {
@@ -1073,7 +1287,7 @@
             if (pwd === CLEAR_LOG_PWD) {
                 if (confirm('密碼正確。確定要清空所有進出庫紀錄嗎？（不影響目前庫存數量）')) {
                     logs = [];
-                    saveData();
+                    logsRef.set([]);
                     document.getElementById('projectSummaryBox').style.display = 'none';
                     alert('已成功清空所有紀錄！');
                 }
@@ -1093,7 +1307,6 @@
         }
 
         syncProfileWithPanels();
-        render();
     </script>
 </body>
 </html>
